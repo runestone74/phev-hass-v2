@@ -1,0 +1,35 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "Add a PHEV Remote module",
+        "description": "Connect a phev-ttgo v1 or v2 module over MQTT.",
+        "data": {
+          "name": "Name",
+          "device_id": "Device ID (e.g. demo or the module MAC)",
+          "topic_prefix": "Topic prefix",
+          "protocol_mode": "Protocol (auto, v1 or v2)",
+          "offline_timeout_s": "Offline timeout for v1 modules (seconds)"
+        }
+      }
+    },
+    "error": {
+      "invalid_device_id": "Device ID cannot be empty."
+    },
+    "abort": {
+      "already_configured": "This module is already configured."
+    }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "PHEV Remote options",
+        "data": {
+          "topic_prefix": "Topic prefix",
+          "protocol_mode": "Protocol (auto, v1 or v2)",
+          "offline_timeout_s": "Offline timeout for v1 modules (seconds)"
+        }
+      }
+    }
+  }
+}

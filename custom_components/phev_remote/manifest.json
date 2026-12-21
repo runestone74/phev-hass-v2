@@ -1,0 +1,16 @@
+{
+  "domain": "phev_remote",
+  "name": "PHEV Remote",
+  "codeowners": [
+    "@runestone74"
+  ],
+  "config_flow": true,
+  "dependencies": [
+    "mqtt"
+  ],
+  "documentation": "https://github.com/runestone74/phev-hass-v2",
+  "iot_class": "local_push",
+  "issue_tracker": "https://github.com/runestone74/phev-hass-v2/issues",
+  "requirements": [],
+  "version": "2.0.0"
+}

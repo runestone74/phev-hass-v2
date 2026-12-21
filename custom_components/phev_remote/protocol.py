@@ -1,0 +1,294 @@
+"""Pure-Python MQTT protocol for phev-ttgo v1 and v2 modules.
+
+No Home Assistant imports, so it is fully unit-testable.
+"""
+from __future__ import annotations
+
+import json
+import time
+from dataclasses import dataclass, field
+from typing import Any, Callable
+
+HVAC_MODES = ["off", "cool", "heat", "defrost"]
+HVAC_CODES = {"cool": 33, "heat": 34, "defrost": 35}
+_NUMERIC_HVAC = {0: "off", 1: "cool", 2: "heat", 3: "defrost"}
+DOOR_KEYS = ["frontLeft", "frontRight", "rearLeft", "rearRight", "hood", "trunk", "locked"]
+LIGHT_KEYS = ["headlights", "parking", "hazard", "interior"]
+
+
+def normalize_prefix(prefix: str | None) -> str:
+    prefix = (prefix or "/ttgo/devices").strip()
+    return prefix.rstrip("/") or "/"
+
+
+def topics(prefix: str, device_id: str) -> dict[str, str]:
+    base = f"{normalize_prefix(prefix)}/{device_id}"
+    return {k: f"{base}/{k}" for k in
+            ("status", "events", "version", "availability", "commands", "control")}
+
+
+# ---------- value helpers ----------
+
+def to_bool(value: Any) -> bool | None:
+    if isinstance(value, bool):
+        return value
+    if isinstance(value, (int, float)):
+        return value != 0
+    if isinstance(value, str):
+        v = value.strip().lower()
+        if v in ("true", "on", "1", "yes"):
+            return True
+        if v in ("false", "off", "0", "no"):
+            return False
+    return None
+
+
+def to_int(value: Any) -> int | None:
+    if isinstance(value, bool):
+        return None
+    try:
+        return int(float(value))
+    except (TypeError, ValueError):
+        return None
+
+
+def to_float(value: Any) -> float | None:
+    if isinstance(value, bool):
+        return None
+    try:
+        return float(value)
+    except (TypeError, ValueError):
+        return None
+
+
+def hvac_mode(value: Any) -> str | None:
+    if isinstance(value, str):
+        v = value.strip().lower()
+        if v in HVAC_MODES:
+            return v
+        if v.isdigit():
+            value = int(v)
+        else:
+            return None
+    if isinstance(value, (int, float)) and not isinstance(value, bool):
+        return _NUMERIC_HVAC.get(int(value))
+    return None
+
+
+def register29_battery(raw: Any) -> int | None:
+    """Legacy v1 battery formula; returns None outside the valid window."""
+    raw = to_int(raw)
+    if raw is None or not 5 < raw < 95:
+        return None
+    return max(0, min(100, int(raw * 1.1364 - 6.8182)))
+
+
+def _load(payload: Any) -> dict | None:
+    if isinstance(payload, (bytes, bytearray)):
+        try:
+            payload = payload.decode("utf-8")
+        except UnicodeDecodeError:
+            return None
+    if isinstance(payload, dict):
+        return payload
+    try:
+        data = json.loads(payload)
+    except (TypeError, ValueError):
+        return None
+    return data if isinstance(data, dict) else None
+
+
+def _get(d: Any, key: str) -> Any:
+    return d.get(key) if isinstance(d, dict) else None
+
+
+# ---------- commands ----------
+
+def _hvac_on(code: int) -> str:
+    value = [0, 0, 255, 255, 255, 255, code, 255, 255, 255, 255, 255, 255, 255, 255]
+    return json.dumps({"requests": [
+        {"updateRegister": {"register": 2, "value": value}},
+        {"operation": {"airCon": "on"}},
+    ]}, separators=(",", ":"))
+
+
+def cmd_hvac(mode: str) -> str:
+    if mode == "off":
+        return json.dumps({"requests": [{"operation": {"airCon": "off"}}]}, separators=(",", ":"))
+    if mode not in HVAC_CODES:
+        raise ValueError(f"unknown HVAC mode: {mode}")
+    return _hvac_on(HVAC_CODES[mode])
+
+
+def cmd_headlights(on: bool) -> str:
+    return json.dumps({"requests": [{"operation": {"headLights": "on" if on else "off"}}]},
+                      separators=(",", ":"))
+
+
+def cmd_parking_lights(on: bool) -> str:
+    return json.dumps({"requests": [{"operation": {"parkingLights": "on" if on else "off"}}]},
+                      separators=(",", ":"))
+
+
+CONTROL_REBOOT = ""  # phev-ttgo restarts on an empty payload (data_len == 0)
+CONTROL_FORCE_OTA = "forceota"
+
+
+# ---------- state ----------
+
+@dataclass
+class PhevState:
+    protocol_mode: str = "auto"
+    offline_timeout_s: int = 600
+    clock: Callable[[], float] = field(default=time.time, repr=False)
+
+    detected_protocol: str = "v1"
+    last_seen: float | None = None
+    native_availability: str | None = None
+    firmware_version: str | None = None
+    last_ack_register: int | None = None
+
+    battery_percent: int | None = None
+    battery_percent_direct: bool = False
+    charge_time_remaining: int | None = None
+    charging: bool | None = None
+    date_sync: str | None = None
+    hvac_operating: bool | None = None
+    hvac_mode: str | None = None
+    hvac_time: int | None = None
+
+    battery_12v_mv: int | None = None
+    modem_rssi_dbm: int | None = None
+    modem_rat: str | None = None
+    modem_operator: str | None = None
+    doors: dict[str, bool | None] = field(default_factory=dict)
+    lights: dict[str, bool | None] = field(default_factory=dict)
+    gps_lat: float | None = None
+    gps_lon: float | None = None
+    gps_accuracy_m: float | None = None
+    gps_fix: bool = False
+
+    parse_errors: int = 0
+
+    @property
+    def protocol(self) -> str:
+        return self.protocol_mode if self.protocol_mode in ("v1", "v2") else self.detected_protocol
+
+    def _seen(self) -> None:
+        self.last_seen = self.clock()
+
+    @property
+    def available(self) -> bool:
+        if self.native_availability is not None:
+            return self.native_availability == "online"
+        if self.last_seen is None:
+            return False
+        return (self.clock() - self.last_seen) <= self.offline_timeout_s
+
+    @property
+    def battery_12v_volts(self) -> float | None:
+        return None if self.battery_12v_mv is None else round(self.battery_12v_mv / 1000, 2)
+
+    # --- handlers; each returns True if the state changed/was parsed ---
+    def handle_status(self, payload: Any) -> bool:
+        data = _load(payload)
+        if data is None:
+            self.parse_errors += 1
+            return False
+        self._seen()
+        st = data.get("status") if isinstance(data.get("status"), dict) else data
+        is_v2 = (to_int(data.get("schemaVersion")) == 2 or to_int(_get(st, "schemaVersion")) == 2
+                 or isinstance(data.get("v2"), dict) or isinstance(_get(st, "v2"), dict))
+        if is_v2:
+            self.detected_protocol = "v2"
+
+        batt = _get(st, "battery")
+        if isinstance(batt, dict):
+            if "chargeTimeRemaining" in batt:
+                self.charge_time_remaining = to_int(batt["chargeTimeRemaining"])
+            if "charging" in batt:
+                self.charging = to_bool(batt["charging"])
+            pct = to_int(batt.get("percent"))
+            if pct is not None:
+                self.battery_percent = max(0, min(100, pct))
+                self.battery_percent_direct = True
+        if _get(st, "dateSync") is not None:
+            self.date_sync = str(st["dateSync"])
+        hvac = _get(st, "hvac")
+        if isinstance(hvac, dict):
+            if "operating" in hvac:
+                self.hvac_operating = to_bool(hvac["operating"])
+            if "mode" in hvac:
+                self.hvac_mode = hvac_mode(hvac["mode"])
+            if "time" in hvac:
+                self.hvac_time = to_int(hvac["time"])
+
+        mv = to_int(_get(st, "battery12vMv"))
+        if mv is not None:
+            self.battery_12v_mv = mv
+        modem = _get(st, "modem")
+        if isinstance(modem, dict):
+            self.modem_rssi_dbm = to_int(modem.get("rssiDbm"))
+            rat = modem.get("rat")
+            self.modem_rat = str(rat).upper() if rat is not None else None
+            op = modem.get("operator")
+            self.modem_operator = str(op) if op is not None else None
+        doors = _get(st, "doors")
+        if isinstance(doors, dict):
+            self.doors = {k: to_bool(doors.get(k)) for k in DOOR_KEYS if k in doors}
+        lights = _get(st, "lights")
+        if isinstance(lights, dict):
+            self.lights = {k: to_bool(lights.get(k)) for k in LIGHT_KEYS if k in lights}
+        gps = _get(st, "gps")
+        if isinstance(gps, dict):
+            self.gps_fix = to_bool(gps.get("fix")) is True
+            self.gps_lat = to_float(gps.get("lat"))
+            self.gps_lon = to_float(gps.get("lon"))
+            self.gps_accuracy_m = to_float(gps.get("accuracyM"))
+            if self.gps_lat is None or self.gps_lon is None:
+                self.gps_fix = False
+        return True
+
+    def handle_events(self, payload: Any) -> bool:
+        data = _load(payload)
+        if data is None:
+            self.parse_errors += 1
+            return False
+        self._seen()
+        resp = data.get("responses")
+        first = resp[0] if isinstance(resp, list) and resp and isinstance(resp[0], dict) else None
+        if first is None:
+            return True
+        upd = first.get("updatedRegister")
+        if isinstance(upd, dict) and to_int(upd.get("register")) == 29:
+            raw = upd.get("data")
+            raw = raw[0] if isinstance(raw, list) and raw else None
+            pct = register29_battery(raw)
+            if pct is not None and not self.battery_percent_direct:
+                self.battery_percent = pct
+        ack = first.get("updateRegisterAck")
+        if isinstance(ack, dict):
+            reg = to_int(ack.get("register"))
+            if reg is not None:
+                self.last_ack_register = reg
+        return True
+
+    def handle_version(self, payload: Any) -> bool:
+        if isinstance(payload, (bytes, bytearray)):
+            payload = payload.decode("utf-8", "replace")
+        self._seen()
+        self.firmware_version = str(payload).strip() or None
+        return True
+
+    def handle_availability(self, payload: Any) -> bool:
+        if isinstance(payload, (bytes, bytearray)):
+            payload = payload.decode("utf-8", "replace")
+        v = str(payload).strip().lower()
+        if v not in ("online", "offline"):
+            self.parse_errors += 1
+            return False
+        self.native_availability = v
+        self.detected_protocol = "v2"
+        if v == "online":
+            self._seen()
+        return True

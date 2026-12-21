@@ -1,0 +1,122 @@
+# PHEV Remote Sections dashboard (HA 2025/2026).
+# Replace "phev" in entity IDs with your device name slug.
+title: PHEV
+views:
+  - title: Car
+    path: phev
+    type: sections
+    max_columns: 3
+    sections:
+      - type: grid
+        cards:
+          - type: heading
+            heading: Overview
+          - type: picture-elements
+            image: /local/phev_remote/car_status_r.png
+            elements:
+              - type: image
+                entity: binary_sensor.phev_headlights
+                state_image:
+                  "on": /local/phev_remote/cs_lights_headlights_r.png
+                  "off": /local/phev_remote/cs_lights_headlights_off_r.png
+                style: {top: 50%, left: 50%, width: 100%}
+              - type: image
+                entity: binary_sensor.phev_door_front_left
+                state_image:
+                  "on": /local/phev_remote/cs_door_lf_r.png
+                  "off": /local/phev_remote/cs_door_lf_r_off.png
+                style: {top: 50%, left: 50%, width: 100%}
+              - type: image
+                entity: binary_sensor.phev_door_front_right
+                state_image:
+                  "on": /local/phev_remote/cs_door_rf_r.png
+                  "off": /local/phev_remote/cs_door_rf_r_off.png
+                style: {top: 50%, left: 50%, width: 100%}
+              - type: image
+                entity: binary_sensor.phev_door_rear_left
+                state_image:
+                  "on": /local/phev_remote/cs_door_lb_r.png
+                  "off": /local/phev_remote/cs_door_lb_r_off.png
+                style: {top: 50%, left: 50%, width: 100%}
+              - type: image
+                entity: binary_sensor.phev_door_rear_right
+                state_image:
+                  "on": /local/phev_remote/cs_door_rb_r.png
+                  "off": /local/phev_remote/cs_door_rb_r_off.png
+                style: {top: 50%, left: 50%, width: 100%}
+              - type: image
+                entity: binary_sensor.phev_hood
+                state_image:
+                  "on": /local/phev_remote/cs_hood_r.png
+                  "off": /local/phev_remote/cs_hood_r_off.png
+                style: {top: 50%, left: 50%, width: 100%}
+              - type: image
+                entity: binary_sensor.phev_trunk
+                state_image:
+                  "on": /local/phev_remote/cs_trunk_r.png
+                  "off": /local/phev_remote/cs_trunk_r_off.png
+                style: {top: 50%, left: 50%, width: 100%}
+          - type: tile
+            entity: sensor.phev_battery
+          - type: tile
+            entity: binary_sensor.phev_charging
+          - type: tile
+            entity: sensor.phev_charge_time_remaining
+          - type: tile
+            entity: binary_sensor.phev_module_online
+      - type: grid
+        cards:
+          - type: heading
+            heading: Climate
+          - type: tile
+            entity: select.phev_hvac_target_mode
+            features:
+              - type: select-options
+          - type: tile
+            entity: binary_sensor.phev_hvac_operating
+          - type: tile
+            entity: sensor.phev_hvac_time_remaining
+          - type: tile
+            entity: button.phev_start_cool
+          - type: tile
+            entity: button.phev_start_heat
+          - type: tile
+            entity: button.phev_start_defrost
+          - type: tile
+            entity: button.phev_stop_hvac
+      - type: grid
+        cards:
+          - type: heading
+            heading: Lights and location
+          - type: tile
+            entity: switch.phev_headlights
+            features:
+              - type: toggle
+          - type: tile
+            entity: button.phev_parking_lights_on
+          - type: tile
+            entity: button.phev_parking_lights_off
+          - type: map
+            entities:
+              - device_tracker.phev_location
+            hours_to_show: 24
+      - type: grid
+        cards:
+          - type: heading
+            heading: Module (v2 diagnostics)
+          - type: tile
+            entity: sensor.phev_12v_battery_voltage
+          - type: tile
+            entity: sensor.phev_modem_signal
+          - type: tile
+            entity: sensor.phev_modem_rat
+          - type: tile
+            entity: sensor.phev_detected_protocol
+          - type: tile
+            entity: sensor.phev_firmware_version
+          - type: tile
+            entity: sensor.phev_last_seen
+          - type: tile
+            entity: button.phev_reboot_module
+          - type: tile
+            entity: button.phev_force_ota
