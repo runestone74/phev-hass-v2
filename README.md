@@ -22,6 +22,14 @@ Config: name, device ID (e.g. `demo`), topic prefix (default `/ttgo/devices`), p
 | `<prefix>/<id>/commands` | out | HVAC cool 33 / heat 34 / defrost 35, off, headlights, parking lights |
 | `<prefix>/<id>/control` | out | empty payload = reboot, `forceota` |
 
+## Meshtastic transport (v2.1.0)
+
+A car running phev-ttgo-v2 with a Meshtastic node can be added with transport meshtastic.
+Home Assistant reads the stock Meshtastic MQTT JSON output (msh/EU_868/2/json/phev/#), parses the
+compact PHEV S status, PHEV A replies and position packets, and sends PHEV C commands back via
+msh/EU_868/2/json/mqtt/. All entities and the Sections dashboard work the same as for MQTT modules,
+plus a Request status button. See [docs/meshtastic-setup.md](docs/meshtastic-setup.md).
+
 ## Entities
 Sensors: battery, charge time remaining, HVAC mode/time, firmware, last sync, last seen, detected protocol; v2: 12V voltage, modem signal, modem RAT.
 Binary sensors: charging, HVAC operating, module online; v2: doors, hood, trunk, locks, lights.

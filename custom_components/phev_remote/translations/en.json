@@ -3,18 +3,40 @@
     "step": {
       "user": {
         "title": "Add a PHEV Remote module",
-        "description": "Connect a phev-ttgo v1 or v2 module over MQTT.",
+        "description": "Connect a phev-ttgo module over MQTT (v1/v2) or Meshtastic.",
         "data": {
           "name": "Name",
           "device_id": "Device ID (e.g. demo or the module MAC)",
+          "transport": "Transport (mqtt or meshtastic)"
+        }
+      },
+      "mqtt": {
+        "title": "MQTT transport",
+        "data": {
           "topic_prefix": "Topic prefix",
           "protocol_mode": "Protocol (auto, v1 or v2)",
           "offline_timeout_s": "Offline timeout for v1 modules (seconds)"
         }
+      },
+      "meshtastic": {
+        "title": "Meshtastic transport",
+        "description": "Requires a home Meshtastic node with the MQTT module and JSON output enabled.",
+        "data": {
+          "msh_root_topic": "Meshtastic MQTT root topic",
+          "msh_channel": "Meshtastic channel name",
+          "msh_channel_index": "Meshtastic channel index on the gateway node",
+          "msh_car_node_id": "Car node ID (e.g. !a1b2c3d4, blank = accept any)",
+          "msh_gateway_node_id": "Gateway (home) node ID (e.g. !11223344)",
+          "msh_pin": "Command PIN (blank = no PIN)",
+          "offline_timeout_s": "Offline timeout (seconds)"
+        }
       }
     },
     "error": {
-      "invalid_device_id": "Device ID cannot be empty."
+      "invalid_device_id": "Device ID cannot be empty.",
+      "invalid_node_id": "Invalid node ID. Use !a1b2c3d4, 0xa1b2c3d4 or a decimal number.",
+      "invalid_pin": "PIN must not contain spaces.",
+      "invalid_channel": "Channel name cannot be empty."
     },
     "abort": {
       "already_configured": "This module is already configured."
@@ -27,9 +49,20 @@
         "data": {
           "topic_prefix": "Topic prefix",
           "protocol_mode": "Protocol (auto, v1 or v2)",
-          "offline_timeout_s": "Offline timeout for v1 modules (seconds)"
+          "offline_timeout_s": "Offline timeout (seconds)",
+          "msh_root_topic": "Meshtastic MQTT root topic",
+          "msh_channel": "Meshtastic channel name",
+          "msh_channel_index": "Meshtastic channel index on the gateway node",
+          "msh_car_node_id": "Car node ID (e.g. !a1b2c3d4, blank = accept any)",
+          "msh_gateway_node_id": "Gateway (home) node ID (e.g. !11223344)",
+          "msh_pin": "Command PIN (blank = no PIN)"
         }
       }
+    },
+    "error": {
+      "invalid_node_id": "Invalid node ID. Use !a1b2c3d4, 0xa1b2c3d4 or a decimal number.",
+      "invalid_pin": "PIN must not contain spaces.",
+      "invalid_channel": "Channel name cannot be empty."
     }
   }
 }

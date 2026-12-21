@@ -17,7 +17,7 @@ jobs:
       - name: Validate JSON
         run: |
           for f in hacs.json custom_components/phev_remote/manifest.json custom_components/phev_remote/strings.json custom_components/phev_remote/translations/en.json; do python3 -m json.tool "$f" > /dev/null; done
-          python3 -c "import json;m=json.load(open('custom_components/phev_remote/manifest.json'));assert m['domain']=='phev_remote' and m['config_flow'] and 'mqtt' in m['dependencies'] and m['version']=='2.0.0'"
+          python3 -c "import json;m=json.load(open('custom_components/phev_remote/manifest.json'));assert m['domain']=='phev_remote' and m['config_flow'] and 'mqtt' in m['dependencies'] and m['version']=='2.1.0'"
       - name: Validate dashboard YAML
         run: pip install pyyaml && python3 -c "import yaml;yaml.safe_load(open('dashboards/phev_sections_dashboard.yaml'))"
   hassfest:

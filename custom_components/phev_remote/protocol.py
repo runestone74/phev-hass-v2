@@ -169,6 +169,7 @@ class PhevState:
     gps_fix: bool = False
 
     parse_errors: int = 0
+    last_mesh_ack: dict | None = None
 
     @property
     def protocol(self) -> str:
@@ -292,3 +293,234 @@ class PhevState:
         if v == "online":
             self._seen()
         return True
+
+
+# ---------- Meshtastic transport (text protocol shared with phev-ttgo-v2) ----------
+
+MESH_PREFIX = "PHEV"
+MESH_COMMANDS = (
+    "heat", "cool", "defrost", "off", "lights=on", "lights=off",
+    "parking=on", "parking=off", "status", "reboot", "sleep",
+)
+DEFAULT_MSH_ROOT_TOPIC = "msh/EU_868"
+DEFAULT_MSH_CHANNEL = "phev"
+
+
+def parse_node_id(value: Any) -> int | None:
+    """Accept '!a1b2c3d4', '0xa1b2c3d4', 'a1b2c3d4'-style !hex, or a decimal int/str."""
+    if isinstance(value, bool) or value is None:
+        return None
+    if isinstance(value, int):
+        return value if 0 <= value <= 0xFFFFFFFF else None
+    s = str(value).strip().lower()
+    if not s:
+        return None
+    try:
+        if s.startswith("!"):
+            n = int(s[1:], 16) if s[1:] else None
+        elif s.startswith("0x"):
+            n = int(s[2:], 16)
+        else:
+            n = int(s, 10)
+    except ValueError:
+        return None
+    if n is None or not 0 <= n <= 0xFFFFFFFF:
+        return None
+    return n
+
+
+def format_node_id(node: int) -> str:
+    return f"!{int(node) & 0xFFFFFFFF:08x}"
+
+
+def mesh_topics(root_topic: str | None, channel: str | None) -> dict[str, str]:
+    root = (root_topic or DEFAULT_MSH_ROOT_TOPIC).strip().rstrip("/") or DEFAULT_MSH_ROOT_TOPIC
+    chan = (channel or DEFAULT_MSH_CHANNEL).strip().strip("/") or DEFAULT_MSH_CHANNEL
+    return {"subscribe": f"{root}/2/json/{chan}/#", "publish": f"{root}/2/json/mqtt/"}
+
+
+def _kv(tokens: list[str]) -> dict[str, str]:
+    out: dict[str, str] = {}
+    for tok in tokens:
+        if "=" in tok:
+            k, _, v = tok.partition("=")
+            if k:
+                out[k.lower()] = v
+    return out
+
+
+def _mesh_flag(v: str | None) -> bool | None:
+    return {"0": False, "1": True}.get(v) if v is not None else None
+
+
+def parse_mesh_status(text: Any) -> dict | None:
+    """Parse 'PHEV S bat=.. chg=.. ...'. Unknown keys are ignored; returns None if not a status."""
+    if isinstance(text, (bytes, bytearray)):
+        text = text.decode("utf-8", "replace")
+    if not isinstance(text, str):
+        return None
+    parts = text.strip().split()
+    if len(parts) < 2 or parts[0] != MESH_PREFIX or parts[1] != "S":
+        return None
+    kv = _kv(parts[2:])
+    out: dict[str, Any] = {}
+    if "bat" in kv:
+        b = to_int(kv["bat"]) if kv["bat"] != "?" else None
+        out["bat"] = None if b is None else max(0, min(100, b))
+    if "chg" in kv:
+        out["chg"] = _mesh_flag(kv["chg"])
+    if "rem" in kv:
+        out["rem"] = to_int(kv["rem"])
+    if "hvac" in kv:
+        out["hvac"] = _mesh_flag(kv["hvac"])
+    if "mode" in kv:
+        m = kv["mode"].lower()
+        out["mode"] = m if m in HVAC_MODES else None
+    if "t" in kv:
+        out["t"] = to_int(kv["t"])
+    if "v12" in kv:
+        out["v12"] = to_int(kv["v12"])
+    if "lk" in kv:
+        out["lk"] = _mesh_flag(kv["lk"])
+    return out
+
+
+def parse_mesh_ack(text: Any) -> dict | None:
+    """Parse 'PHEV A <cmd> ok' / 'PHEV A <cmd> err=<reason>'."""
+    if not isinstance(text, str):
+        return None
+    parts = text.strip().split()
+    if len(parts) < 4 or parts[0] != MESH_PREFIX or parts[1] != "A":
+        return None
+    res = parts[3]
+    if res == "ok":
+        return {"cmd": parts[2], "ok": True, "error": None}
+    if res.startswith("err="):
+        return {"cmd": parts[2], "ok": False, "error": res[4:] or "unknown"}
+    return None
+
+
+def build_mesh_command(cmd: str, pin: str | None = None) -> str:
+    if cmd not in MESH_COMMANDS:
+        raise ValueError(f"unknown mesh command: {cmd}")
+    pin = (pin or "").strip()
+    if pin:
+        if any(c.isspace() for c in pin):
+            raise ValueError("PIN must not contain whitespace")
+        return f"{MESH_PREFIX} C pin={pin} {cmd}"
+    return f"{MESH_PREFIX} C {cmd}"
+
+
+def build_mesh_downlink_json(gateway_node: int, car_node: int, channel_index: int, text: str) -> str:
+    return json.dumps({
+        "from": int(gateway_node),
+        "to": int(car_node),
+        "channel": int(channel_index),
+        "type": "sendtext",
+        "payload": text,
+    }, separators=(",", ":"))
+
+
+def parse_mesh_json_envelope(payload: Any, car_node: int | None = None) -> dict | None:
+    """Decode a Meshtastic MQTT JSON packet. Returns {'type', 'from', 'text'|'lat','lon'} or None.
+
+    Packets not from car_node (when set) are rejected.
+    """
+    data = _load(payload)
+    if data is None:
+        return None
+    sender = to_int(data.get("from")) if not isinstance(data.get("from"), bool) else None
+    if sender is None:
+        return None
+    if car_node is not None and sender != car_node:
+        return None
+    ptype = data.get("type")
+    body = data.get("payload")
+    if ptype == "text":
+        text = body.get("text") if isinstance(body, dict) else body
+        if not isinstance(text, str):
+            return None
+        return {"type": "text", "from": sender, "text": text}
+    if ptype == "position":
+        if not isinstance(body, dict):
+            return None
+        lat_i, lon_i = to_int(body.get("latitude_i")), to_int(body.get("longitude_i"))
+        out: dict[str, Any] = {"type": "position", "from": sender, "lat": None, "lon": None}
+        if lat_i and lon_i:
+            out["lat"], out["lon"] = lat_i / 1e7, lon_i / 1e7
+        return out
+    return {"type": str(ptype), "from": sender}
+
+
+def mesh_cmd_from_json(payload: str) -> str | None:
+    """Translate a v1/v2 JSON command (as built by cmd_*) into a mesh command word."""
+    if payload == CONTROL_REBOOT:
+        return "reboot"
+    data = _load(payload)
+    reqs = data.get("requests") if data else None
+    if not isinstance(reqs, list):
+        return None
+    mode = "cool"
+    for r in reqs:
+        if not isinstance(r, dict):
+            continue
+        upd = r.get("updateRegister")
+        if isinstance(upd, dict) and isinstance(upd.get("value"), list) and len(upd["value"]) > 6:
+            mode = {v: k for k, v in HVAC_CODES.items()}.get(upd["value"][6], mode)
+        op = r.get("operation")
+        if isinstance(op, dict):
+            if op.get("airCon") == "off":
+                return "off"
+            if op.get("airCon") == "on":
+                return mode
+            if "headLights" in op:
+                return f"lights={'on' if op['headLights'] == 'on' else 'off'}"
+            if "parkingLights" in op:
+                return f"parking={'on' if op['parkingLights'] == 'on' else 'off'}"
+    return None
+
+
+def _mesh_apply_status(self: PhevState, st: dict) -> None:
+    self.detected_protocol = "meshtastic"
+    if "bat" in st:
+        self.battery_percent = st["bat"]
+        self.battery_percent_direct = st["bat"] is not None
+    if "chg" in st:
+        self.charging = st["chg"]
+    if "rem" in st:
+        self.charge_time_remaining = st["rem"]
+    if "hvac" in st:
+        self.hvac_operating = st["hvac"]
+    if "mode" in st:
+        self.hvac_mode = st["mode"]
+    if "t" in st:
+        self.hvac_time = st["t"]
+    if "v12" in st:
+        self.battery_12v_mv = st["v12"]
+    if "lk" in st:
+        self.doors = {**self.doors, "locked": st["lk"]}
+
+
+def _handle_mesh_envelope(self: PhevState, payload: Any, car_node: int | None = None) -> bool:
+    env = parse_mesh_json_envelope(payload, car_node)
+    if env is None:
+        return False
+    self._seen()
+    if env["type"] == "text":
+        st = parse_mesh_status(env["text"])
+        if st is not None:
+            _mesh_apply_status(self, st)
+            return True
+        ack = parse_mesh_ack(env["text"])
+        if ack is not None:
+            self.detected_protocol = "meshtastic"
+            self.last_mesh_ack = ack
+            return True
+        return True
+    if env["type"] == "position" and env["lat"] is not None:
+        self.gps_lat, self.gps_lon, self.gps_fix = env["lat"], env["lon"], True
+    return True
+
+
+PhevState.handle_mesh_envelope = _handle_mesh_envelope
+

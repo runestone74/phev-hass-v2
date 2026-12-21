@@ -23,6 +23,7 @@ BUTTONS = [
      "mdi:car-parking-lights", None, None),
     ("parking_lights_off", "Parking lights off", "commands", protocol.cmd_parking_lights(False),
      "mdi:car-light-dimmed", None, None),
+    ("request_status", "Request status", "status", "", "mdi:refresh", None, None),
 ]
 
 
@@ -41,7 +42,9 @@ class PhevButton(PhevEntity, ButtonEntity):
         self._attr_device_class = device_class
 
     async def async_press(self) -> None:
-        if self._topic == "control":
+        if self._topic == "status":
+            await self.coordinator.async_request_status()
+        elif self._topic == "control":
             await self.coordinator.async_control(self._payload)
         else:
             await self.coordinator.async_command(self._payload)
