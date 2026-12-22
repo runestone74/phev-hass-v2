@@ -1,11 +1,11 @@
-# PHEV Remote v2 for Home Assistant
+# PHEV Remote v2 for Home Assistant (previous MITSING-Link)
 
 HACS-compatible custom integration (`phev_remote`) and Sections dashboard for Mitsubishi Outlander PHEV remote modules:
 
 - **v1** legacy `phev-ttgo` modules (2020, SIM800) work unchanged.
 - **v2** `phev-ttgo-v2` modules (4G LTE Cat-1 or WiFi-only) add LWT, direct battery %, 12V voltage, modem, doors, lights and GPS.
 
-One UI controls both: commands are identical.
+One UI controls both: commands are identical. Updates, community discussion, and legacy module support are shared on [MITSING-Link on Facebook](https://www.facebook.com/mitsinglink/).
 
 ## Install
 HACS > Custom repositories > this repo (Integration), install, restart, then Settings > Devices & services > Add integration > **PHEV Remote**. Requires the MQTT integration.
