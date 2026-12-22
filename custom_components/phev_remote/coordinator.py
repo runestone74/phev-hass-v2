@@ -92,9 +92,13 @@ class PhevCoordinator:
             for key, handler in handlers.items():
                 self._unsubs.append(await mqtt.async_subscribe(
                     self.hass, self.topics[key], self._wrap(key, handler), qos=0))
+        @callback
+        def _tick(_now) -> None:
+            self._notify()
+
         # Re-evaluate synthetic availability (v1 and Meshtastic).
         self._unsubs.append(async_track_time_interval(
-            self.hass, lambda _now: self._notify(), timedelta(seconds=30)))
+            self.hass, _tick, timedelta(seconds=30)))
 
     def _wrap(self, key: str, handler):
         @callback
