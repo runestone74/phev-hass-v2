@@ -45,3 +45,7 @@ ruff check .
 ```
 
 See `docs/dedicated-proxmox-ha-setup.md` for a dedicated HAOS VM with Mosquitto (TLS + auth) and HACS.
+
+## Support
+
+If you find this project useful and want to support ongoing development, you can [buy me a coffee on Ko-fi](https://ko-fi.com/runestone74).
